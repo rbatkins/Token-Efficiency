@@ -52,6 +52,9 @@ jobs:
       - name: Test dashboard limits preferences
         run: npm --prefix dashboard test -- src/hooks/use-limits-display-prefs.test.js
 
+      - name: Test dashboard cloud sync transport security
+        run: npm --prefix dashboard test -- src/lib/cloud-sync.test.ts
+
       # Same checks as `npm run ci:local`, with the dashboard build hoisted above.
       - name: Test and validate
         run: |
