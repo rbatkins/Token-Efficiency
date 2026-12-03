@@ -19,9 +19,11 @@ test('inherited npm publishing job is restricted to the upstream repository', ()
 test('desktop release cannot dispatch to the inherited Homebrew tap from a fork', () => {
   const workflow = readFileSync(join(__dirname, '../.github/workflows/release-dmg.yml'), 'utf8');
   const steps = workflow.split(/^      - /m);
-  const upstreamDispatch = steps.filter(step => step.includes('https://api.github.com/repos/mm7894215/homebrew-tokentracker/dispatches'));
+  const upstreamDispatch = steps.filter(step => /^name: Dispatch homebrew tap update$/m.test(step));
   assert.equal(upstreamDispatch.length, 1);
-  assert.match(upstreamDispatch[0], /^name: Dispatch homebrew tap update$/m);
+  // Compare a complete shell argument line, not a substring of a URL.
+  const destination = '            https://api.github.com/repos/mm7894215/homebrew-tokentracker/dispatches \\';
+  assert.ok(upstreamDispatch[0].split('\n').some(line => line === destination));
   assert.match(upstreamDispatch[0], /^        if: github\.repository == 'mm7894215\/TokenTracker'$/m);
   for (const step of steps) {
     if (step === upstreamDispatch[0]) continue;
