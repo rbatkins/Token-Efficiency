@@ -68,12 +68,21 @@ function decodeJwtExpMs(token) {
   return 0;
 }
 
-// Module-level access-token cache, keyed by the refresh token that produced it.
+// Credential-bearing cloud calls must use HTTPS. Local dashboard/callback HTTP is separate.
+function secureCloudRoot(baseUrl) {
+  const url = new URL(baseUrl || DEFAULT_BASE_URL);
+  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
+    throw new Error("Cloud account endpoint must be HTTPS without URL credentials, query or fragment");
+  }
+  return url.toString().replace(/\/$/, "");
+}
+
+// Module-level access-token cache, scoped to the endpoint, API key and refresh token.
 // The popover polls frequently, so caching avoids hammering /api/auth/refresh.
-let tokenCache = { refreshToken: null, accessToken: null, expMs: 0 };
+let tokenCache = { root: null, anonKey: null, refreshToken: null, accessToken: null, expMs: 0 };
 
 function __resetCloudAccountCacheForTests() {
-  tokenCache = { refreshToken: null, accessToken: null, expMs: 0 };
+  tokenCache = { root: null, anonKey: null, refreshToken: null, accessToken: null, expMs: 0 };
 }
 
 function csrfTokenFromRefreshPayload(data) {
@@ -100,7 +109,11 @@ async function mintAccessToken({
   timeoutMs,
 } = {}) {
   if (!refreshToken) return null;
+  let root;
+  try { root = secureCloudRoot(baseUrl); } catch { return null; }
   if (
+    tokenCache.root === root &&
+    tokenCache.anonKey === anonKey &&
     tokenCache.refreshToken === refreshToken &&
     tokenCache.accessToken &&
     tokenCache.expMs - skewMs > now()
@@ -108,7 +121,6 @@ async function mintAccessToken({
     return { accessToken: tokenCache.accessToken, refreshToken: null, csrfToken: null };
   }
 
-  const root = String(baseUrl || DEFAULT_BASE_URL).replace(/\/$/, "");
   const headers = { "Content-Type": "application/json", Accept: "application/json" };
   if (anonKey) headers.apikey = anonKey;
 
@@ -126,6 +138,7 @@ async function mintAccessToken({
   try {
     res = await fetchImpl(`${root}/api/auth/refresh?client_type=mobile`, {
       method: "POST",
+      redirect: "error",
       headers,
       body: JSON.stringify({ refresh_token: refreshToken }),
       signal,
@@ -150,7 +163,7 @@ async function mintAccessToken({
   if (!accessToken) return null;
 
   const expMs = decodeJwtExpMs(accessToken) || now() + 10 * 60_000;
-  tokenCache = { refreshToken, accessToken, expMs };
+  tokenCache = { root, anonKey, refreshToken, accessToken, expMs };
 
   const rotated = refreshTokenFromRefreshPayload(data);
   return {
@@ -177,7 +190,7 @@ async function fetchAccountFunction({
   fetchImpl = fetch,
   timeoutMs,
 } = {}) {
-  const root = String(baseUrl || DEFAULT_BASE_URL).replace(/\/$/, "");
+  const root = secureCloudRoot(baseUrl);
   const url = new URL(`${root}/functions/${slug}`);
   if (searchParams && typeof searchParams.entries === "function") {
     for (const [key, value] of searchParams.entries()) {
@@ -199,7 +212,7 @@ async function fetchAccountFunction({
   }
 
   try {
-    const res = await fetchImpl(url.toString(), { method: "GET", headers, signal });
+    const res = await fetchImpl(url.toString(), { method: "GET", redirect: "error", headers, signal });
     if (!res || !res.ok) {
       const err = new Error(`Account fetch failed with HTTP ${res ? res.status : "?"}`);
       err.status = res ? res.status : 0;
