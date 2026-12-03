@@ -12,8 +12,14 @@ import { getLocalApiAuthHeaders } from "./local-api-auth";
 const MIN_SYNC_INTERVAL_MS = 5 * 60 * 1000;
 const DEVICE_TOKEN_ROTATE_AFTER_MS = 12 * 60 * 60 * 1000;
 
-function isRemoteHttpBase(baseUrl: string): boolean {
-  return typeof baseUrl === "string" && /^https?:\/\//i.test(baseUrl.trim());
+function isSecureRemoteBase(baseUrl: string): boolean {
+  try {
+    const url = new URL(baseUrl.trim());
+    return url.protocol === "https:" && !url.username && !url.password &&
+      !url.search && !url.hash;
+  } catch {
+    return false;
+  }
 }
 
 function shouldRotateStoredDeviceSession(
@@ -31,7 +37,7 @@ async function triggerLeaderboardRefresh(
   source: "cloud-sync-auto" | "cloud-sync-now",
 ): Promise<void> {
   const baseUrl = getInsforgeRemoteUrl();
-  if (!isRemoteHttpBase(baseUrl) || !accessToken) return;
+  if (!isSecureRemoteBase(baseUrl) || !accessToken) return;
   const root = baseUrl.replace(/\/$/, "");
   const anon = getInsforgeAnonKey();
   const headers: Record<string, string> = {
@@ -47,6 +53,7 @@ async function triggerLeaderboardRefresh(
   try {
     await fetch(`${root}/functions/tokentracker-leaderboard-refresh`, {
       method: "POST",
+      redirect: "error",
       headers,
       body: JSON.stringify({ period: "week", source }),
     });
@@ -87,7 +94,7 @@ async function resolveMachineId(): Promise<string | null> {
  */
 async function issueDeviceTokenForCloud(accessToken: string): Promise<CloudDeviceSession | null> {
   const baseUrl = getInsforgeRemoteUrl();
-  if (!isRemoteHttpBase(baseUrl) || !accessToken) return null;
+  if (!isSecureRemoteBase(baseUrl) || !accessToken) return null;
   const root = baseUrl.replace(/\/$/, "");
   const anon = getInsforgeAnonKey();
   const headers: Record<string, string> = {
@@ -106,6 +113,7 @@ async function issueDeviceTokenForCloud(accessToken: string): Promise<CloudDevic
   // 云端 slug 为 tokentracker-device-token-issue（历史文档里的 vibeusage-* 在本项目未部署）
   const res = await fetch(`${root}/functions/tokentracker-device-token-issue`, {
     method: "POST",
+    redirect: "error",
     headers,
     body: JSON.stringify({
       device_name: deviceName,
@@ -142,11 +150,13 @@ async function postLocalUsageSync(options: {
   const body: Record<string, string | boolean> = { deviceToken };
   if (drain === true) body.drain = true;
   const bu = insforgeBaseUrl || getInsforgeRemoteUrl();
-  if (isRemoteHttpBase(bu)) body.insforgeBaseUrl = bu.trim();
+  if (!isSecureRemoteBase(bu)) throw new Error("Invalid cloud sync endpoint");
+  body.insforgeBaseUrl = bu.trim();
   const authHeaders = await getLocalApiAuthHeaders();
 
   const res = await fetch("/functions/tokentracker-local-sync", {
     method: "POST",
+    redirect: "error",
     headers: { "Content-Type": "application/json", Accept: "application/json", ...authHeaders },
     body: JSON.stringify(body),
   });
@@ -177,6 +187,8 @@ async function syncCloudUsageWithRecovery(
   getAccessToken: () => Promise<string | null>,
   options: { drain?: boolean } = {},
 ): Promise<string | null> {
+  // Reject invalid remote configuration before requesting or forwarding any credentials.
+  if (!isSecureRemoteBase(getInsforgeRemoteUrl())) return null;
   let accessToken = await getAccessToken();
   if (!accessToken) return null;
 

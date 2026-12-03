@@ -258,6 +258,8 @@ jobs:
         run: gh release edit "v${{ inputs.version }}" --draft=false --latest --repo "$GITHUB_REPOSITORY"
 
       - name: Dispatch homebrew tap update
+        # The inherited tap is owned by the upstream project, not this fork.
+        if: github.repository == 'mm7894215/TokenTracker'
         env:
           HOMEBREW_DISPATCH_TOKEN: ${{ secrets.HOMEBREW_DISPATCH_TOKEN }}
           VERSION: ${{ inputs.version }}

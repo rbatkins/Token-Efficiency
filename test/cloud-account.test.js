@@ -238,3 +238,45 @@ test("fetchAccountUsage threads the rotated csrf token through to the caller", a
   assert.equal(out.rotatedRefreshToken, "rotated");
   assert.equal(out.rotatedCsrfToken, "csrf-rotated");
 });
+
+test("cloud credentials never reach an insecure or ambiguous endpoint", async () => {
+  __resetCloudAccountCacheForTests();
+  let calls = 0;
+  const fetchImpl = async () => { calls++; return jsonResponse({ accessToken: "token" }); };
+  for (const baseUrl of ["http://cloud.example", "https://user:pass@cloud.example", "https://cloud.example?x=1", "https://cloud.example/#x", "invalid"]) {
+    assert.equal(await mintAccessToken({ baseUrl, refreshToken: "r", fetchImpl }), null);
+    await assert.rejects(() => fetchAccountFunction({
+      baseUrl, accessToken: "a", slug: "tokentracker-account-summary", fetchImpl,
+    }));
+  }
+  assert.equal(calls, 0);
+});
+
+test("token cache is isolated by endpoint and API key, and invalid URL cannot hit cache", async () => {
+  __resetCloudAccountCacheForTests();
+  let calls = 0;
+  const fetchImpl = async () => jsonResponse({ accessToken: "token-" + (++calls) });
+  const args = { baseUrl: "https://one.example", anonKey: "key-a", refreshToken: "r", fetchImpl };
+  assert.equal((await mintAccessToken(args)).accessToken, "token-1");
+  assert.equal((await mintAccessToken(args)).accessToken, "token-1");
+  assert.equal(await mintAccessToken({ ...args, baseUrl: "http://one.example" }), null);
+  assert.equal((await mintAccessToken({ ...args, baseUrl: "https://two.example" })).accessToken, "token-2");
+  assert.equal((await mintAccessToken({ ...args, baseUrl: "https://two.example", anonKey: "key-b" })).accessToken, "token-3");
+  assert.equal(calls, 3);
+});
+
+test("credential-bearing requests reject redirects", async () => {
+  __resetCloudAccountCacheForTests();
+  const calls = [];
+  const fetchImpl = async (url, opts) => {
+    calls.push({ url, opts });
+    if (opts.redirect !== "error") throw new Error("redirect policy missing");
+    throw new Error("redirect refused");
+  };
+  assert.equal(await mintAccessToken({ refreshToken: "r", fetchImpl }), null);
+  await assert.rejects(() => fetchAccountFunction({
+    accessToken: "a", slug: "tokentracker-account-summary", fetchImpl,
+  }), /redirect refused/);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls.map(c => c.opts.redirect), ["error", "error"]);
+});

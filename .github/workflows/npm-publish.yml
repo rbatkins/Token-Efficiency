@@ -45,6 +45,9 @@ jobs:
         run: npm test
 
   publish:
+    # Inherited npm and Homebrew destinations belong to the upstream project.
+    # Forks must establish their own verified publishing configuration first.
+    if: github.repository == 'mm7894215/TokenTracker'
     needs: test
     runs-on: ubuntu-latest
     permissions:
