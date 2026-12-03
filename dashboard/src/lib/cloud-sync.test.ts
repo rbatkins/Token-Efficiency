@@ -2,9 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { clearCloudDeviceSession } from "./cloud-sync-prefs";
 import { runCloudUsageSyncIfDue, runCloudUsageSyncNow } from "./cloud-sync";
 
+const config = vi.hoisted(() => ({ baseUrl: "https://cloud.example" }));
+
 vi.mock("./insforge-config", () => ({
   getInsforgeAnonKey: () => "anon-key",
-  getInsforgeRemoteUrl: () => "https://cloud.example",
+  getInsforgeRemoteUrl: () => config.baseUrl,
 }));
 
 vi.mock("./local-api-auth", () => ({
@@ -20,7 +22,7 @@ function okJson(data: unknown): Response {
 }
 
 function installFetchMock() {
-  const fetchMock = vi.fn(async (url: string) => {
+  const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
     if (url === "/functions/tokentracker-machine-id") {
       return okJson({ machineId: "machine-abcdef12" });
     }
@@ -70,6 +72,7 @@ function installLocalStorageMock() {
 describe("cloud usage sync", () => {
   beforeEach(() => {
     vi.unstubAllGlobals();
+    config.baseUrl = "https://cloud.example";
     installLocalStorageMock();
     clearCloudDeviceSession();
   });
@@ -84,6 +87,27 @@ describe("cloud usage sync", () => {
       drain: true,
       insforgeBaseUrl: "https://cloud.example",
     });
+  });
+
+  it.each(["http://cloud.example", "https://user:pass@cloud.example",
+    "https://cloud.example?x=1", "https://cloud.example#x", "not a URL"])(
+    "rejects invalid remote configuration before reading credentials: %s",
+    async (baseUrl) => {
+      config.baseUrl = baseUrl;
+      const fetchMock = installFetchMock();
+      const getAccessToken = vi.fn(async () => "access-token");
+      await runCloudUsageSyncNow(getAccessToken);
+      expect(getAccessToken).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("refuses redirects on credential-bearing requests while preserving loopback sync", async () => {
+    const fetchMock = installFetchMock();
+    await runCloudUsageSyncNow(async () => "access-token");
+    const posts = fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
+    expect(posts).toHaveLength(3);
+    for (const [, init] of posts) expect(init?.redirect).toBe("error");
   });
 
   it("does not send drain for scheduled sync", async () => {
